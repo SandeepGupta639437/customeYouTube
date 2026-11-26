@@ -9,8 +9,11 @@ import {
   ChevronRight,
   CircleHelp,
   Clapperboard,
+  Copy,
+  ExternalLink,
   GripVertical,
   ListMusic,
+  LogOut,
   Menu,
   MoreHorizontal,
   Moon,
@@ -19,6 +22,7 @@ import {
   Plus,
   Repeat,
   Search,
+  Share2,
   SkipBack,
   SkipForward,
   Sun,
@@ -26,37 +30,30 @@ import {
   Volume2,
   X,
 } from 'lucide-react'
+import { onAuthStateChanged, signOut } from 'firebase/auth'
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
+  writeBatch,
+} from 'firebase/firestore'
+import AuthScreen from './AuthScreen.jsx'
+import { auth, db, firebaseConfigured } from './firebase.js'
 import './App.css'
 
 const STORAGE_KEY = 'sideplay-playlists-v1'
-const STARTER_PLAYLISTS = [
-  {
-    id: 'playlist-focus',
-    name: 'First playlist',
-    videos: [
-      {
-        id: 'track-bunny',
-        videoId: 'AbkEmIgJMcU',
-        title: 'Afusic - Pal Pal with @Talwiinder (Official Visualiser) Prod. @AliSoomroMusic',
-        channel: 'AFUSIC',
-      },
-      {
-        id: 'track-api-demo',
-        videoId: 'M7lc1UVf-VE',
-        title: 'YouTube IFrame Player API demo',
-        channel: 'YouTube',
-      },
-    ],
-  },
-  { id: 'playlist-later', name: 'Watch later', videos: [] },
-]
+const LEGACY_OWNER_KEY = 'sideplay-legacy-playlist-owner'
 
-function readPlaylists() {
+function readLegacyPlaylists() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
-    return Array.isArray(saved) ? saved : STARTER_PLAYLISTS
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return Array.isArray(saved) ? saved : []
   } catch {
-    return STARTER_PLAYLISTS
+    return []
   }
 }
 
@@ -93,7 +90,7 @@ function getPlayerErrorMessage(code) {
   return `YouTube could not play this video (error ${code}). It may be restricted or unavailable.`
 }
 
-function SortableTrack({ track, index, active, canReorder, onSelect, onRemove }) {
+function SortableTrack({ track, index, active, canReorder, canManage, onSelect, onRemove }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: track.id, disabled: !canReorder })
   const style = { transform: CSS.Transform.toString(transform), transition }
 
@@ -110,9 +107,7 @@ function SortableTrack({ track, index, active, canReorder, onSelect, onRemove })
           <span className="track-channel">{track.channel || 'YouTube video'}</span>
         </span>
       </button>
-      <button className="icon-button remove-track" type="button" aria-label={`Remove ${track.title}`} onClick={() => onRemove(track.id)}>
-        <X size={16} />
-      </button>
+      {canManage && <button className="icon-button remove-track" type="button" aria-label={`Remove ${track.title}`} onClick={() => onRemove(track.id)}><X size={16} /></button>}
     </li>
   )
 }
@@ -211,8 +206,10 @@ function YoutubePlayer({ videoId, playing, onEnded, onPlaybackChange, onError })
 }
 
 function App() {
-  const [playlists, setPlaylists] = useState(readPlaylists)
-  const [activePlaylistId, setActivePlaylistId] = useState(() => readPlaylists()[0]?.id || null)
+  const [playlists, setPlaylists] = useState([])
+  const [activePlaylistId, setActivePlaylistId] = useState(null)
+  const [user, setUser] = useState(null)
+  const [authReady, setAuthReady] = useState(!firebaseConfigured)
   const [currentVideoId, setCurrentVideoId] = useState(null)
   const [playing, setPlaying] = useState(false)
   const [shuffle, setShuffle] = useState(false)
@@ -222,79 +219,170 @@ function App() {
   const [search, setSearch] = useState('')
   const [newPlaylistOpen, setNewPlaylistOpen] = useState(false)
   const [newPlaylistName, setNewPlaylistName] = useState('')
+  const [shareModalOpen, setShareModalOpen] = useState(false)
+  const [shareUrl, setShareUrl] = useState('')
+  const [shareMessage, setShareMessage] = useState('')
+  const [shareError, setShareError] = useState('')
+  const [shareBusy, setShareBusy] = useState(false)
+  const [sharedPlaylist, setSharedPlaylist] = useState(null)
+  const [sharedLoading, setSharedLoading] = useState(() => Boolean(new URLSearchParams(window.location.search).get('share')))
+  const [sharedError, setSharedError] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [playerError, setPlayerError] = useState('')
   const [saveStatus, setSaveStatus] = useState('checking')
   const [storageReady, setStorageReady] = useState(false)
+  const [dataError, setDataError] = useState('')
   const [theme, setTheme] = useState(() => localStorage.getItem('sideplay-theme') === 'dark' ? 'dark' : 'light')
+  const sharedId = new URLSearchParams(window.location.search).get('share')
+  const isSharedView = Boolean(sharedId)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
-  const activePlaylist = playlists.find((playlist) => playlist.id === activePlaylistId) || null
+  const activePlaylist = isSharedView
+    ? sharedPlaylist
+    : playlists.find((playlist) => playlist.id === activePlaylistId) || null
   const videos = activePlaylist
     ? activePlaylist.videos
-    : playlists.flatMap((playlist) => playlist.videos.map((video) => ({ ...video, playlistName: playlist.name })))
+    : isSharedView ? [] : playlists.flatMap((playlist) => playlist.videos.map((video) => ({ ...video, playlistName: playlist.name })))
   const currentVideo = videos.find((video) => video.videoId === currentVideoId) || null
   const visibleVideos = videos.filter((video) => `${video.title} ${video.channel || ''}`.toLowerCase().includes(search.toLowerCase()))
 
   useEffect(() => {
-    let cancelled = false
-    const browserPlaylists = readPlaylists()
+    if (!firebaseConfigured || !auth) return
 
-    async function loadPlaylists() {
-      try {
-        const response = await fetch('/api/playlists')
-        if (!response.ok) throw new Error('Playlist API is unavailable.')
-        const savedPlaylists = await response.json()
-        if (!Array.isArray(savedPlaylists)) throw new Error('Playlist file has an invalid format.')
-
-        const initialPlaylists = savedPlaylists.length ? savedPlaylists : browserPlaylists
-        if (!savedPlaylists.length) {
-          const saveResponse = await fetch('/api/playlists', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(initialPlaylists),
-          })
-          if (!saveResponse.ok) throw new Error('Playlist file could not be initialized.')
-        }
-
-        if (cancelled) return
-        setPlaylists(initialPlaylists)
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(initialPlaylists))
-        setSaveStatus('file')
-      } catch {
-        if (cancelled) return
-        setPlaylists(browserPlaylists)
-        setSaveStatus('browser')
-      } finally {
-        if (!cancelled) setStorageReady(true)
-      }
-    }
-
-    loadPlaylists()
-    return () => { cancelled = true }
+    return onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser)
+      setAuthReady(true)
+      setPlaylists([])
+      setActivePlaylistId(null)
+      setStorageReady(false)
+      setDataError('')
+      setSaveStatus(nextUser ? 'checking' : 'signed-out')
+    })
   }, [])
 
   useEffect(() => {
-    if (!storageReady) return
-    const controller = new AbortController()
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(playlists))
+    if (!sharedId || !db) return
+    let cancelled = false
 
-    fetch('/api/playlists', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(playlists),
-      signal: controller.signal,
-    }).then((response) => {
-      if (!response.ok) throw new Error('Playlist file could not be saved.')
-      setSaveStatus('file')
-    }).catch((error) => {
-      if (error.name !== 'AbortError') setSaveStatus('browser')
+    getDoc(doc(db, 'sharedPlaylists', sharedId)).then((snapshot) => {
+      if (cancelled) return
+      const data = snapshot.data()
+      if (!snapshot.exists() || data?.public !== true || !data.playlist) {
+        setSharedError('This playlist link is unavailable or sharing has been turned off.')
+      } else {
+        setSharedPlaylist({ ...data.playlist, shareId: sharedId })
+      }
+    }).catch(() => {
+      if (!cancelled) setSharedError('Could not load this shared playlist. Check your connection and try again.')
+    }).finally(() => {
+      if (!cancelled) setSharedLoading(false)
     })
 
-    return () => controller.abort()
-  }, [playlists, storageReady])
+    return () => { cancelled = true }
+  }, [sharedId])
+
+  useEffect(() => {
+    if (!authReady || !user || !db || isSharedView) return
+    let cancelled = false
+
+    async function loadUserPlaylists() {
+      setDataError('')
+      try {
+        const playlistCollection = collection(db, 'users', user.uid, 'playlists')
+        const snapshot = await getDocs(playlistCollection)
+        let loaded = snapshot.docs.map((playlistDoc) => ({ ...playlistDoc.data(), id: playlistDoc.id }))
+        const legacyOwner = localStorage.getItem(LEGACY_OWNER_KEY)
+
+        if (!legacyOwner) {
+          let legacy = readLegacyPlaylists()
+          if (!legacy.length) {
+            try {
+              const response = await fetch('/api/playlists')
+              if (response.ok) {
+                const filePlaylists = await response.json()
+                if (Array.isArray(filePlaylists)) legacy = filePlaylists
+              }
+            } catch {
+              legacy = []
+            }
+          }
+
+          const knownIds = new Set(loaded.map((playlist) => playlist.id))
+          const toImport = legacy.filter((playlist) => playlist?.id && !knownIds.has(playlist.id))
+          if (toImport.length) {
+            const batch = writeBatch(db)
+            toImport.forEach((playlist) => batch.set(doc(playlistCollection, playlist.id), {
+              id: playlist.id,
+              name: playlist.name,
+              videos: playlist.videos,
+              updatedAt: serverTimestamp(),
+            }))
+            await batch.commit()
+            loaded = [...toImport, ...loaded]
+          }
+
+          localStorage.setItem(LEGACY_OWNER_KEY, user.uid)
+          localStorage.removeItem(STORAGE_KEY)
+        }
+
+        if (cancelled) return
+        setPlaylists(loaded)
+        setActivePlaylistId(loaded[0]?.id || null)
+        setStorageReady(true)
+        setSaveStatus('cloud')
+      } catch (error) {
+        if (cancelled) return
+        setDataError(error.code === 'permission-denied'
+          ? 'Firestore rejected access. Deploy the included firestore.rules file in your Firebase project.'
+          : 'Could not load your playlists from Firestore. Check the Firebase configuration and connection.')
+        setSaveStatus('error')
+      }
+    }
+
+    loadUserPlaylists()
+    return () => { cancelled = true }
+  }, [authReady, user, isSharedView])
+
+  useEffect(() => {
+    if (!storageReady || !user || !db || isSharedView) return
+    let cancelled = false
+    const timeout = setTimeout(() => {
+      const playlistCollection = collection(db, 'users', user.uid, 'playlists')
+      getDocs(playlistCollection).then((snapshot) => {
+        if (cancelled) return
+        const batch = writeBatch(db)
+        const currentIds = new Set(playlists.map((playlist) => playlist.id))
+
+        playlists.forEach((playlist) => {
+          const storedPlaylist = { id: playlist.id, name: playlist.name, videos: playlist.videos, shareId: playlist.shareId || null }
+          batch.set(doc(playlistCollection, playlist.id), { ...storedPlaylist, updatedAt: serverTimestamp() })
+          if (playlist.shareId) {
+            batch.set(doc(db, 'sharedPlaylists', playlist.shareId), {
+              ownerUid: user.uid,
+              public: true,
+              playlist: { id: playlist.id, name: playlist.name, videos: playlist.videos },
+              updatedAt: serverTimestamp(),
+            })
+          }
+        })
+        snapshot.docs.forEach((playlistDoc) => {
+          if (!currentIds.has(playlistDoc.id)) batch.delete(playlistDoc.ref)
+        })
+        return batch.commit()
+      }).then(() => {
+        if (!cancelled) setSaveStatus('cloud')
+      }).catch(() => {
+        if (!cancelled) setSaveStatus('error')
+      })
+    }, 350)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timeout)
+    }
+  }, [playlists, user, storageReady, isSharedView])
 
   useEffect(() => {
     localStorage.setItem('sideplay-theme', theme)
@@ -344,6 +432,10 @@ function App() {
   }
 
   function deletePlaylist(playlistId) {
+    const deletedPlaylist = playlists.find((playlist) => playlist.id === playlistId)
+    if (deletedPlaylist?.shareId && db) {
+      deleteDoc(doc(db, 'sharedPlaylists', deletedPlaylist.shareId)).catch(() => setDataError('Could not revoke the deleted playlist share link.'))
+    }
     const remaining = playlists.filter((playlist) => playlist.id !== playlistId)
     setPlaylists(remaining)
     if (activePlaylistId === playlistId) {
@@ -457,28 +549,124 @@ function App() {
     setRenaming(false)
   }
 
+  async function createShareLink() {
+    if (!activePlaylist || !user || !db) return
+    setShareBusy(true)
+    setShareModalOpen(true)
+    setShareUrl('')
+    setShareError('')
+    setShareMessage('')
+
+    try {
+      const shareId = activePlaylist.shareId || crypto.randomUUID()
+      await setDoc(doc(db, 'sharedPlaylists', shareId), {
+        ownerUid: user.uid,
+        public: true,
+        playlist: { id: activePlaylist.id, name: activePlaylist.name, videos: activePlaylist.videos },
+        updatedAt: serverTimestamp(),
+      })
+      if (!activePlaylist.shareId) updateActivePlaylist((playlist) => ({ ...playlist, shareId }))
+      const link = new URL(window.location.href)
+      link.searchParams.set('share', shareId)
+      link.hash = ''
+      setShareUrl(link.toString())
+      setShareModalOpen(true)
+    } catch (error) {
+      setShareError(error.code === 'permission-denied'
+        ? 'Firestore rules blocked sharing. Deploy the included firestore.rules file.'
+        : 'Could not create the share link. Check your connection and try again.')
+    } finally {
+      setShareBusy(false)
+    }
+  }
+
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setShareMessage('Link copied to clipboard.')
+    } catch {
+      setShareMessage('Copy the link from the field above.')
+    }
+  }
+
+  async function shareWithDevice() {
+    if (!navigator.share) {
+      await copyShareLink()
+      return
+    }
+    try {
+      await navigator.share({ title: activePlaylist?.name || 'Sideplay playlist', url: shareUrl })
+    } catch (error) {
+      if (error.name !== 'AbortError') setShareMessage('Use Copy link to share this playlist.')
+    }
+  }
+
+  async function stopSharing() {
+    if (!activePlaylist?.shareId || !db) return
+    setShareBusy(true)
+    try {
+      await deleteDoc(doc(db, 'sharedPlaylists', activePlaylist.shareId))
+      updateActivePlaylist((playlist) => ({ ...playlist, shareId: null }))
+      setShareModalOpen(false)
+      setShareUrl('')
+      setShareMessage('')
+      setShareError('')
+    } catch {
+      setShareError('Could not turn off sharing. Check your connection and try again.')
+    } finally {
+      setShareBusy(false)
+    }
+  }
+
+  async function handleSignOut() {
+    if (!auth) return
+    await signOut(auth)
+    setShareModalOpen(false)
+  }
+
+  const canManagePlaylists = Boolean(user && !isSharedView)
+
+  if (!isSharedView && !authReady) {
+    return <main className="auth-screen"><div className="auth-status">Checking your account...</div></main>
+  }
+
+  if (isSharedView && !firebaseConfigured) {
+    return <main className="auth-screen"><div className="auth-status">Shared playlists require Firebase configuration. Configure this app, then reopen the link.</div></main>
+  }
+
+  if (isSharedView && (sharedLoading || (!sharedPlaylist && !sharedError))) {
+    return <main className="auth-screen"><div className="auth-status">Loading shared playlist...</div></main>
+  }
+
+  if (isSharedView && sharedError) {
+    return <main className="auth-screen"><div className="auth-status" role="alert">{sharedError}</div></main>
+  }
+
+  if (!isSharedView && !user) return <AuthScreen theme={theme} onToggleTheme={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
+
+  if (!isSharedView && user && !storageReady && !dataError) {
+    return <main className="auth-screen"><div className="auth-status">Loading your playlists from Firestore...</div></main>
+  }
+
   return (
-    <div className="app-shell" data-theme={theme}>
+    <div className={`app-shell ${isSharedView ? 'is-shared-view' : ''}`} data-theme={theme}>
       <header className="topbar">
         <a className="brand" href="#home" aria-label="Sideplay home">
           <span className="brand-mark"><ListMusic size={19} strokeWidth={2.2} /></span>
           <span>sideplay<span className="brand-period">.</span></span>
         </a>
-        <button className="mobile-menu-trigger" type="button" aria-label="Open playlist menu" aria-expanded={mobileMenuOpen} aria-controls="mobile-playlist-drawer" onClick={() => setMobileMenuOpen(true)}>
-          <Menu size={19} />
-          <span>Playlists</span>
-          <ChevronDown size={14} />
-        </button>
+        {!isSharedView && <button className="mobile-menu-trigger" type="button" aria-label="Open playlist menu" aria-expanded={mobileMenuOpen} aria-controls="mobile-playlist-drawer" onClick={() => setMobileMenuOpen(true)}><Menu size={19} /><span>Playlists</span><ChevronDown size={14} /></button>}
         <div className="topbar-actions">
-          <div className={`topbar-note storage-${saveStatus}`} title={saveStatus === 'file' ? 'Saved to data/playlists.json on this computer' : 'Saved in this browser only'}><span className="status-dot" />{saveStatus === 'file' ? 'FILE STORAGE ACTIVE' : saveStatus === 'checking' ? 'CHECKING STORAGE' : 'BROWSER STORAGE'}</div>
+          <div className={`topbar-note storage-${saveStatus}`} title={isSharedView ? 'Anyone with this link can view this playlist' : 'Your private playlists are stored in your Firebase account'}><span className="status-dot" />{isSharedView ? 'SHARED PLAYLIST' : saveStatus === 'cloud' ? 'FIRESTORE ACTIVE' : saveStatus === 'checking' ? 'SYNCING PLAYLISTS' : saveStatus === 'error' ? 'DATABASE ERROR' : 'FIRESTORE'}</div>
           <button className="theme-toggle icon-button" type="button" title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <button className="help-button" type="button" title="Playlists are saved to a local JSON file when the API is available" aria-label="About Sideplay"><CircleHelp size={18} /></button>
+          {canManagePlaylists && <div className="account-controls"><span className="account-email">{user.email}</span><button className="icon-button" type="button" title="Log out" aria-label="Log out" onClick={handleSignOut}><LogOut size={17} /></button></div>}
+          {!isSharedView && <button className="help-button" type="button" title="Your playlists are private to your account unless shared" aria-label="About Sideplay"><CircleHelp size={18} /></button>}
         </div>
       </header>
 
-      {mobileMenuOpen && (
+      {!isSharedView && mobileMenuOpen && (
         <div className="mobile-drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileMenuOpen(false) }}>
           <aside className="mobile-playlist-drawer" id="mobile-playlist-drawer" role="dialog" aria-modal="true" aria-label="Playlist navigation">
             <div className="mobile-drawer-heading">
@@ -505,7 +693,7 @@ function App() {
       )}
 
       <div className="workspace">
-        <aside className="sidebar">
+        {!isSharedView && <aside className="sidebar">
           <div className="sidebar-heading">
             <div>
               <span className="eyebrow">YOUR LIBRARY</span>
@@ -533,9 +721,9 @@ function App() {
             <div className="sidebar-stamp">SP<span> / </span>01</div>
             <p>A little more intention<br />in what you watch.</p>
           </div>
-        </aside>
+        </aside>}
 
-        <main className="main-content">
+        <main className={`main-content ${isSharedView ? 'shared-view' : ''}`}>
           <section className="queue-panel" aria-label="Playlist queue">
             <div className="content-kicker"><span>YOUR QUEUE</span><span className="kicker-line" /><span>01 / {String(Math.max(playlists.length, 1)).padStart(2, '0')}</span></div>
             <div className="playlist-heading">
@@ -547,20 +735,23 @@ function App() {
                     <button className="icon-button" type="submit" title="Save name"><Check size={17} /></button>
                   </form>
                 ) : (
-                  <button className="playlist-title-button" type="button" disabled={!activePlaylist} title="Click to rename playlist" onClick={() => { setRenameValue(activePlaylist?.name || ''); setRenaming(true) }}>
+                  <button className="playlist-title-button" type="button" disabled={!activePlaylist || !canManagePlaylists} title={canManagePlaylists ? 'Click to rename playlist' : ''} onClick={() => { if (!canManagePlaylists) return; setRenameValue(activePlaylist?.name || ''); setRenaming(true) }}>
                     <h1>{activePlaylist?.name || 'All videos'}</h1><MoreHorizontal size={19} />
                   </button>
                 )}
                 <p>{activePlaylist ? 'A hand-picked queue, in exactly your order.' : 'All the videos across your playlists.'}</p>
+                {activePlaylist && canManagePlaylists && <button className="share-playlist-button" type="button" onClick={createShareLink} disabled={shareBusy}><Share2 size={15} />{shareBusy ? 'Creating link...' : activePlaylist.shareId ? 'Manage share link' : 'Share playlist'}</button>}
+                {dataError && <p className="form-error" role="alert">{dataError}</p>}
               </div>
             </div>
 
-            <form className="add-video-form" onSubmit={addVideo}>
+            {!isSharedView && <form className="add-video-form" onSubmit={addVideo}>
               <span className="input-icon"><Plus size={18} /></span>
               <input value={url} onChange={(event) => { setUrl(event.target.value); setUrlError('') }} placeholder="Paste a YouTube link to add a video" aria-label="YouTube video URL" />
               <button type="submit" disabled={!activePlaylist || !url.trim()}><span>Add video</span><ChevronRight size={16} /></button>
-            </form>
+            </form>}
             {urlError && <p className="form-error" role="alert">{urlError}</p>}
+            {isSharedView && <p className="shared-readonly-note">Shared playlist · viewing only</p>}
 
             <div className="queue-toolbar">
               <div className="queue-count"><span className="count-number">{String(videos.length).padStart(2, '0')}</span><span>IN THIS PLAYLIST</span></div>
@@ -572,7 +763,7 @@ function App() {
                 <SortableContext items={visibleVideos.map((video) => video.id)} strategy={verticalListSortingStrategy}>
                   <ol className="track-list">
                     {visibleVideos.map((video) => (
-                      <SortableTrack key={video.id} track={video} index={videos.indexOf(video)} active={video.videoId === currentVideoId} canReorder={Boolean(activePlaylist)} onSelect={selectVideo} onRemove={removeTrack} />
+                      <SortableTrack key={video.id} track={video} index={videos.indexOf(video)} active={video.videoId === currentVideoId} canReorder={Boolean(activePlaylist) && canManagePlaylists} canManage={canManagePlaylists} onSelect={selectVideo} onRemove={removeTrack} />
                     ))}
                   </ol>
                 </SortableContext>
@@ -583,7 +774,7 @@ function App() {
 
             {videos.length > 0 && visibleVideos.length === 0 && <p className="no-results">No videos match “{search}”.</p>}
 
-            <div className="queue-footnote"><GripVertical size={15} /><span>{activePlaylist ? 'Drag a video to change its place in the queue' : 'Choose a playlist to arrange its videos'}</span></div>
+            {!isSharedView && <div className="queue-footnote"><GripVertical size={15} /><span>{activePlaylist ? 'Drag a video to change its place in the queue' : 'Choose a playlist to arrange its videos'}</span></div>}
           </section>
 
           <section className="player-panel" aria-label="Video player">
@@ -630,6 +821,26 @@ function App() {
             <input autoFocus value={newPlaylistName} onChange={(event) => setNewPlaylistName(event.target.value)} placeholder="e.g. Sunday morning" aria-label="New playlist name" maxLength={48} />
             <button className="modal-submit" type="submit" disabled={!newPlaylistName.trim()}>Create playlist <ChevronRight size={16} /></button>
           </form>
+        </div>
+      )}
+
+      {shareModalOpen && activePlaylist && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShareModalOpen(false) }}>
+          <section className="playlist-modal share-modal" role="dialog" aria-modal="true" aria-labelledby="share-title">
+            <button className="modal-close icon-button" type="button" aria-label="Close share dialog" onClick={() => setShareModalOpen(false)}><X size={18} /></button>
+            <span className="eyebrow">PUBLIC LINK</span>
+            <h2 id="share-title">Share {activePlaylist.name}</h2>
+            <p className="share-description">Anyone with this link can view and play the playlist. Your other playlists stay private.</p>
+            <label className="share-link-label" htmlFor="share-url">Playlist link</label>
+            <input id="share-url" className="share-url-input" readOnly value={shareUrl} onFocus={(event) => event.target.select()} />
+            {shareError && <p className="form-error" role="alert">{shareError}</p>}
+            {shareMessage && <p className="share-success" role="status">{shareMessage}</p>}
+            <div className="share-actions">
+              <button className="modal-submit" type="button" onClick={copyShareLink}><Copy size={16} /> Copy link</button>
+              <button className="share-native-button" type="button" onClick={shareWithDevice}><ExternalLink size={16} /> Share...</button>
+            </div>
+            {activePlaylist.shareId && <button className="stop-sharing-button" type="button" disabled={shareBusy} onClick={stopSharing}>Stop sharing this playlist</button>}
+          </section>
         </div>
       )}
     </div>
