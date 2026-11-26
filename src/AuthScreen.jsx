@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowRight, KeyRound, ListMusic, Mail, Moon, Sun, UserRound } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, KeyRound, ListMusic, Mail, Moon, Sun, UserRound } from 'lucide-react'
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth'
 import { auth, firebaseConfigured } from './firebase'
 
@@ -25,6 +25,7 @@ export default function AuthScreen({ theme = 'light', onToggleTheme }) {
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -67,8 +68,8 @@ export default function AuthScreen({ theme = 'light', onToggleTheme }) {
 
         {mode !== 'reset' && (
           <div className="auth-tabs" role="tablist" aria-label="Account action">
-            <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'selected' : ''} onClick={() => { setMode('login'); setMessage('') }}>Log in</button>
-            <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'selected' : ''} onClick={() => { setMode('signup'); setMessage('') }}>Sign up</button>
+            <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'selected' : ''} onClick={() => { setMode('login'); setShowPassword(false); setMessage('') }}>Log in</button>
+            <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'selected' : ''} onClick={() => { setMode('signup'); setShowPassword(false); setMessage('') }}>Sign up</button>
           </div>
         )}
 
@@ -77,7 +78,7 @@ export default function AuthScreen({ theme = 'light', onToggleTheme }) {
           <div className="auth-input-wrap"><Mail size={17} /><input id="auth-email" autoComplete="email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></div>
           {mode !== 'reset' && <>
             <label htmlFor="auth-password">Password</label>
-            <div className="auth-input-wrap"><KeyRound size={17} /><input id="auth-password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} type="password" minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 6 characters" /></div>
+            <div className="auth-input-wrap"><KeyRound size={17} /><input id="auth-password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} type={showPassword ? 'text' : 'password'} minLength={6} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 6 characters" /><button className="password-toggle" type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>
           </>}
           {message && <p className={`auth-message ${message.startsWith('Password reset') ? 'success' : ''}`} role="status">{message}</p>}
           {!firebaseConfigured && <p className="auth-message setup-message" role="status">Firebase isn’t connected yet. Add your project settings to <code>.env.local</code>, then restart the app.</p>}

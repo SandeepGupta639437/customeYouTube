@@ -309,7 +309,7 @@ function App() {
         const userCache = readUserCache(user.uid)
         let legacy = []
 
-        if (!legacyOwner) {
+        if (!legacyOwner || legacyOwner === user.uid) {
           legacy = readLegacyPlaylists()
           if (!legacy.length) {
             try {

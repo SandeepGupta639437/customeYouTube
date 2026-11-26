@@ -181,6 +181,8 @@
 .auth-input-wrap:focus-within { border-color: var(--green); }
 .auth-input-wrap input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 11px; }
 .auth-input-wrap input::placeholder { color: var(--text-quiet); }
+.password-toggle { flex: 0 0 30px; display: grid; width: 30px; height: 30px; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.password-toggle:hover { background: var(--surface-hover); color: var(--ink); }
 .auth-submit { display: flex; align-items: center; justify-content: center; gap: 8px; height: 43px; margin-top: 8px; border: 0; border-radius: 4px; background: var(--green); color: white; font-size: 11px; cursor: pointer; }
 .auth-submit:hover:not(:disabled) { filter: brightness(1.08); }
 .auth-submit:disabled { opacity: .5; cursor: not-allowed; }
