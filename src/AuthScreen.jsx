@@ -12,8 +12,13 @@ function getAuthMessage(error) {
     'auth/too-many-requests': 'Too many attempts. Wait a little and try again.',
     'auth/operation-not-allowed': 'Email and password sign-in is not enabled in Firebase yet.',
     'auth/network-request-failed': 'Could not reach Firebase. Check your internet connection.',
+    'auth/unauthorized-domain': 'Add localhost to Firebase Authentication > Settings > Authorized domains.',
+    'auth/invalid-api-key': 'Firebase rejected the API key. Copy the Web app config from this same Firebase project into .env.local.',
+    'auth/api-key-not-valid.-please-pass-a-valid-api-key.': 'Firebase rejected the API key. Copy the Web app config from this same Firebase project into .env.local.',
+    'auth/app-not-authorized': 'This API key is restricted. Allow Firebase Authentication in its Google Cloud API key settings.',
+    'auth/configuration-not-found': 'Enable Firebase Authentication and the Email/Password sign-in provider for this project.',
   }
-  return messages[error.code] || 'Authentication failed. Check your Firebase setup and try again.'
+  return messages[error.code] || `Firebase returned ${error.code || 'an unknown error'}. Check Authentication settings and the browser console.`
 }
 
 export default function AuthScreen({ theme = 'light', onToggleTheme }) {
