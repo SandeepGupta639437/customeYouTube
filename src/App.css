@@ -192,6 +192,11 @@
 .auth-private-note { display: flex; align-items: flex-start; gap: 7px; padding-top: 16px; margin-top: 18px; border-top: 1px solid var(--line); color: var(--text-secondary); font-size: 9px; line-height: 1.5; }
 .auth-private-note svg { flex: 0 0 auto; }
 .auth-status { width: min(100%, 410px); padding: 22px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--text-secondary); font-size: 12px; text-align: center; }
+.firestore-error-panel h1 { margin-bottom: 12px; }
+.firestore-error-panel .auth-intro { margin-bottom: 10px; }
+.firestore-retry-actions { display: grid; gap: 8px; margin-top: 16px; }
+.firestore-retry-actions .auth-submit { margin-top: 0; }
+.firestore-retry-actions .auth-text-button { margin-top: 2px; }
 
 @keyframes record-turn { to { transform: rotate(360deg); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }

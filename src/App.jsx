@@ -47,10 +47,20 @@ import './App.css'
 
 const STORAGE_KEY = 'sideplay-playlists-v1'
 const LEGACY_OWNER_KEY = 'sideplay-legacy-playlist-owner'
+const USER_CACHE_PREFIX = 'sideplay-playlists-cache:'
 
 function readLegacyPlaylists() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return Array.isArray(saved) ? saved : []
+  } catch {
+    return []
+  }
+}
+
+function readUserCache(userId) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(`${USER_CACHE_PREFIX}${userId}`) || '[]')
     return Array.isArray(saved) ? saved : []
   } catch {
     return []
@@ -234,6 +244,7 @@ function App() {
   const [saveStatus, setSaveStatus] = useState('checking')
   const [storageReady, setStorageReady] = useState(false)
   const [dataError, setDataError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [theme, setTheme] = useState(() => localStorage.getItem('sideplay-theme') === 'dark' ? 'dark' : 'light')
   const sharedId = new URLSearchParams(window.location.search).get('share')
   const isSharedView = Boolean(sharedId)
@@ -258,6 +269,7 @@ function App() {
       setActivePlaylistId(null)
       setStorageReady(false)
       setDataError('')
+      setLoadAttempt(0)
       setSaveStatus(nextUser ? 'checking' : 'signed-out')
     })
   }, [])
@@ -294,9 +306,11 @@ function App() {
         const snapshot = await getDocs(playlistCollection)
         let loaded = snapshot.docs.map((playlistDoc) => ({ ...playlistDoc.data(), id: playlistDoc.id }))
         const legacyOwner = localStorage.getItem(LEGACY_OWNER_KEY)
+        const userCache = readUserCache(user.uid)
+        let legacy = []
 
         if (!legacyOwner) {
-          let legacy = readLegacyPlaylists()
+          legacy = readLegacyPlaylists()
           if (!legacy.length) {
             try {
               const response = await fetch('/api/playlists')
@@ -308,7 +322,27 @@ function App() {
               legacy = []
             }
           }
+        }
 
+        if (!loaded.length) {
+          const recoverable = new Map(legacy.filter((playlist) => playlist?.id).map((playlist) => [playlist.id, playlist]))
+          userCache.forEach((playlist) => {
+            if (playlist?.id) recoverable.set(playlist.id, playlist)
+          })
+          const toImport = [...recoverable.values()]
+          if (toImport.length) {
+            const batch = writeBatch(db)
+            toImport.forEach((playlist) => batch.set(doc(playlistCollection, playlist.id), {
+              id: playlist.id,
+              name: playlist.name,
+              videos: playlist.videos,
+              shareId: playlist.shareId || null,
+              updatedAt: serverTimestamp(),
+            }))
+            await batch.commit()
+            loaded = toImport
+          }
+        } else if (!legacyOwner) {
           const knownIds = new Set(loaded.map((playlist) => playlist.id))
           const toImport = legacy.filter((playlist) => playlist?.id && !knownIds.has(playlist.id))
           if (toImport.length) {
@@ -322,12 +356,15 @@ function App() {
             await batch.commit()
             loaded = [...toImport, ...loaded]
           }
+        }
 
+        if (!legacyOwner) {
           localStorage.setItem(LEGACY_OWNER_KEY, user.uid)
           localStorage.removeItem(STORAGE_KEY)
         }
 
         if (cancelled) return
+        localStorage.setItem(`${USER_CACHE_PREFIX}${user.uid}`, JSON.stringify(loaded))
         setPlaylists(loaded)
         setActivePlaylistId(loaded[0]?.id || null)
         setStorageReady(true)
@@ -335,19 +372,20 @@ function App() {
       } catch (error) {
         if (cancelled) return
         setDataError(error.code === 'permission-denied'
-          ? 'Firestore rejected access. Deploy the included firestore.rules file in your Firebase project.'
-          : 'Could not load your playlists from Firestore. Check the Firebase configuration and connection.')
+          ? 'Firestore denied access. Publish firestore.rules in your Firebase project. Your local recovery copy has been kept.'
+          : `Could not load playlists (${error.code || 'connection error'}). Your local recovery copy has been kept.`)
         setSaveStatus('error')
       }
     }
 
     loadUserPlaylists()
     return () => { cancelled = true }
-  }, [authReady, user, isSharedView])
+  }, [authReady, user, isSharedView, loadAttempt])
 
   useEffect(() => {
     if (!storageReady || !user || !db || isSharedView) return
     let cancelled = false
+    localStorage.setItem(`${USER_CACHE_PREFIX}${user.uid}`, JSON.stringify(playlists))
     const timeout = setTimeout(() => {
       const playlistCollection = collection(db, 'users', user.uid, 'playlists')
       getDocs(playlistCollection).then((snapshot) => {
@@ -372,9 +410,17 @@ function App() {
         })
         return batch.commit()
       }).then(() => {
-        if (!cancelled) setSaveStatus('cloud')
-      }).catch(() => {
-        if (!cancelled) setSaveStatus('error')
+        if (!cancelled) {
+          setDataError('')
+          setSaveStatus('cloud')
+        }
+      }).catch((error) => {
+        if (!cancelled) {
+          setDataError(error.code === 'permission-denied'
+            ? 'Firestore denied playlist writes. Publish firestore.rules. A recovery copy is saved in this browser.'
+            : `Firestore sync failed (${error.code || 'connection error'}). A recovery copy is saved in this browser.`)
+          setSaveStatus('error')
+        }
       })
     }, 350)
 
@@ -646,6 +692,23 @@ function App() {
 
   if (!isSharedView && user && !storageReady && !dataError) {
     return <main className="auth-screen"><div className="auth-status">Loading your playlists from Firestore...</div></main>
+  }
+
+  if (!isSharedView && user && !storageReady && dataError) {
+    return (
+      <main className="auth-screen" data-theme={theme}>
+        <section className="auth-panel firestore-error-panel" role="alert">
+          <span className="eyebrow">PLAYLIST SYNC</span>
+          <h1>Your library isn’t loaded</h1>
+          <p className="auth-intro">{dataError}</p>
+          <p className="auth-intro">Your playlist recovery copy stays in this browser. Once Firestore access is fixed, retry to restore it.</p>
+          <div className="firestore-retry-actions">
+            <button className="auth-submit" type="button" onClick={() => { setDataError(''); setSaveStatus('checking'); setLoadAttempt((attempt) => attempt + 1) }}>Retry Firestore</button>
+            <button className="auth-text-button" type="button" onClick={handleSignOut}>Log out</button>
+          </div>
+        </section>
+      </main>
+    )
   }
 
   return (
