@@ -1,0 +1,45 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+:root {
+  color-scheme: light;
+  font-family: 'DM Sans', sans-serif;
+  color: #172a26;
+  background: #f3f5f1;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+
+  --ink: #172a26;
+  --muted: #78827d;
+  --line: #e2e7e1;
+  --paper: #fbfcf9;
+  --canvas: #f3f5f1;
+  --green: #24574a;
+  --lime: #d7f06a;
+  --coral: #e87659;
+  --sidebar-bg: #edf1eb;
+  --surface-hover: #e4eae2;
+  --surface-selected: #dfe8de;
+  --surface-active: #e4ece3;
+  --surface-soft: #eaf0e9;
+  --border-soft: #dce4dc;
+  --thumbnail-bg: #d8ded7;
+  --input-bg: #ffffff;
+  --text-secondary: #78827d;
+  --text-muted: #929c95;
+  --text-quiet: #9aa39d;
+  --track-text: #34443d;
+  --active-soft: #f6e8e1;
+  --mono: 'DM Mono', monospace;
+  --display: 'Space Grotesk', sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 360px; min-height: 100vh; }
+button, input { font: inherit; }
+button { color: inherit; }
+button:focus-visible, input:focus-visible { outline: 2px solid #477f6d; outline-offset: 3px; }
+::selection { color: var(--ink); background: var(--lime); }
