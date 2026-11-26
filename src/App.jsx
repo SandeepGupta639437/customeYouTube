@@ -11,6 +11,7 @@ import {
   Clapperboard,
   GripVertical,
   ListMusic,
+  Menu,
   MoreHorizontal,
   Moon,
   Pause,
@@ -221,6 +222,7 @@ function App() {
   const [search, setSearch] = useState('')
   const [newPlaylistOpen, setNewPlaylistOpen] = useState(false)
   const [newPlaylistName, setNewPlaylistName] = useState('')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [playerError, setPlayerError] = useState('')
@@ -298,6 +300,17 @@ function App() {
     localStorage.setItem('sideplay-theme', theme)
   }, [theme])
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+
+    function closeOnEscape(event) {
+      if (event.key === 'Escape') setMobileMenuOpen(false)
+    }
+
+    document.addEventListener('keydown', closeOnEscape)
+    return () => document.removeEventListener('keydown', closeOnEscape)
+  }, [mobileMenuOpen])
+
   function updateActivePlaylist(update) {
     setPlaylists((current) => current.map((playlist) => playlist.id === activePlaylistId ? update(playlist) : playlist))
   }
@@ -308,6 +321,13 @@ function App() {
     setPlaying(false)
     setSearch('')
     setPlayerError('')
+  }
+
+  function selectAllVideos() {
+    setActivePlaylistId(null)
+    setCurrentVideoId(null)
+    setPlaying(false)
+    setSearch('')
   }
 
   function addPlaylist(event) {
@@ -444,6 +464,11 @@ function App() {
           <span className="brand-mark"><ListMusic size={19} strokeWidth={2.2} /></span>
           <span>sideplay<span className="brand-period">.</span></span>
         </a>
+        <button className="mobile-menu-trigger" type="button" aria-label="Open playlist menu" aria-expanded={mobileMenuOpen} aria-controls="mobile-playlist-drawer" onClick={() => setMobileMenuOpen(true)}>
+          <Menu size={19} />
+          <span>Playlists</span>
+          <ChevronDown size={14} />
+        </button>
         <div className="topbar-actions">
           <div className={`topbar-note storage-${saveStatus}`} title={saveStatus === 'file' ? 'Saved to data/playlists.json on this computer' : 'Saved in this browser only'}><span className="status-dot" />{saveStatus === 'file' ? 'FILE STORAGE ACTIVE' : saveStatus === 'checking' ? 'CHECKING STORAGE' : 'BROWSER STORAGE'}</div>
           <button className="theme-toggle icon-button" type="button" title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}>
@@ -452,6 +477,32 @@ function App() {
           <button className="help-button" type="button" title="Playlists are saved to a local JSON file when the API is available" aria-label="About Sideplay"><CircleHelp size={18} /></button>
         </div>
       </header>
+
+      {mobileMenuOpen && (
+        <div className="mobile-drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileMenuOpen(false) }}>
+          <aside className="mobile-playlist-drawer" id="mobile-playlist-drawer" role="dialog" aria-modal="true" aria-label="Playlist navigation">
+            <div className="mobile-drawer-heading">
+              <div><span className="eyebrow">YOUR LIBRARY</span><h2>Playlists</h2></div>
+              <button className="icon-button" type="button" aria-label="Close playlist menu" onClick={() => setMobileMenuOpen(false)}><X size={19} /></button>
+            </div>
+            <nav className="mobile-drawer-nav" aria-label="Choose a playlist">
+              <button className={`mobile-drawer-item ${!activePlaylist ? 'selected' : ''}`} type="button" aria-current={!activePlaylist ? 'page' : undefined} onClick={() => { selectAllVideos(); setMobileMenuOpen(false) }}>
+                <span className="drawer-item-icon"><Clapperboard size={17} /></span>
+                <span className="drawer-item-copy"><span>All videos</span><small>Every playlist</small></span>
+                <span className="drawer-item-count">{playlists.reduce((count, playlist) => count + playlist.videos.length, 0)}</span>
+              </button>
+              {playlists.map((playlist, index) => (
+                <button className={`mobile-drawer-item ${playlist.id === activePlaylistId ? 'selected' : ''}`} type="button" key={playlist.id} aria-current={playlist.id === activePlaylistId ? 'page' : undefined} onClick={() => { selectPlaylist(playlist); setMobileMenuOpen(false) }}>
+                  <span className={`playlist-art art-${index % 4}`}><ListMusic size={17} /></span>
+                  <span className="drawer-item-copy"><span>{playlist.name}</span><small>{playlist.videos.length} {playlist.videos.length === 1 ? 'video' : 'videos'}</small></span>
+                  <span className="drawer-item-count">{playlist.videos.length}</span>
+                </button>
+              ))}
+            </nav>
+            <button className="drawer-create-playlist" type="button" onClick={() => { setMobileMenuOpen(false); setNewPlaylistOpen(true) }}><Plus size={17} /> New playlist</button>
+          </aside>
+        </div>
+      )}
 
       <div className="workspace">
         <aside className="sidebar">
@@ -462,7 +513,7 @@ function App() {
             </div>
             <button className="icon-button add-playlist-button" type="button" title="Create playlist" aria-label="Create playlist" onClick={() => setNewPlaylistOpen(true)}><Plus size={19} /></button>
           </div>
-          <button className={`library-link ${!activePlaylist ? 'library-active' : ''}`} type="button" onClick={() => { setActivePlaylistId(null); setCurrentVideoId(null); setPlaying(false) }}>
+          <button className={`library-link ${!activePlaylist ? 'library-active' : ''}`} type="button" onClick={selectAllVideos}>
             <Clapperboard size={17} /> All videos <span>{playlists.reduce((count, playlist) => count + playlist.videos.length, 0)}</span>
           </button>
           <div className="playlist-label">COLLECTIONS <ChevronDown size={14} /></div>
@@ -486,7 +537,6 @@ function App() {
 
         <main className="main-content">
           <section className="queue-panel" aria-label="Playlist queue">
-            <div className="mobile-library"><button type="button" onClick={() => setNewPlaylistOpen(true)}><Plus size={15} /> New playlist</button><span>{playlists.length} collections</span></div>
             <div className="content-kicker"><span>YOUR QUEUE</span><span className="kicker-line" /><span>01 / {String(Math.max(playlists.length, 1)).padStart(2, '0')}</span></div>
             <div className="playlist-heading">
               <div className="heading-art"><ListMusic size={28} /></div>
